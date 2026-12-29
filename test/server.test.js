@@ -9,7 +9,8 @@ const stockHtml = `<div class="value">R$ 40,00</div>${[
 const fiiIndicator = (title, value) => `<div class="cell"><span class="name">${title}</span><span class="value">${value}</span></div>`;
 const fiiHtml = `<div class="value">R$ 12,99</div>${[
   ['Último Rendimento', 'R$ 0,21'], ['P/VP', '0,90'], ['Dividend Yield', '12,00%'], ['Vacância', '5,00%'], ['Segmento', 'Recebíveis'],
-].map(([title, value]) => fiiIndicator(title, value)).join('')}`;
+].map(([title, value]) => fiiIndicator(title, value)).join('')}
+<table id="table-dividends-history"><tbody><tr><td>Dividendos</td><td>01/09/2024</td><td>16/09/2024</td><td>R$ 0,21</td></tr></tbody></table>`;
 
 test('Express integration: public UI, asset analysis, cache, validation and private-file boundaries', async (t) => {
   const previousNodeEnv = process.env.NODE_ENV;
@@ -81,6 +82,19 @@ test('Express integration: public UI, asset analysis, cache, validation and priv
     assert.equal(conservative.perfil, 'conservador');
     assert.equal(conservative.dy.class, 'neutral');
     assert.equal(calls.filter(url => url.includes('/fiis/hctr11/')).length, 1);
+  });
+
+  await t.test('favorites reuse analysis data and never need an account id or a portfolio payload', async () => {
+    const count = calls.length;
+    const result = await post('/api/favoritos/provento', { ticker: 'HCTR11' });
+    assert.equal(result.status, 200);
+    const data = await result.json();
+    assert.equal(data.tipo, 'fiis');
+    assert.equal(data.cotacao, 12.99);
+    assert.deepEqual(data.provento, { data: '2024-09-16', valor: .21, tipos: ['Dividendos'] });
+    assert.equal(data.meses['2024-09'].valor, .21);
+    assert.equal((await post('/api/favoritos/provento', { ticker: '../foo' })).status, 400);
+    assert.equal(calls.length, count);
   });
 
   await t.test('invalid inputs and malformed JSON do not make upstream requests', async () => {

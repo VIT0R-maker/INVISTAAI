@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getAnalysis } from './lib/analysis.js';
+import { getFavoritePayout } from './lib/scraper.js';
 import { createAuxiliarRouter } from './lib/auxiliar.js';
 import { perfisAcoesDisponiveis, perfisFiiDisponiveis } from './lib/classify.js';
 
@@ -60,6 +61,19 @@ const transporter = nodemailer.createTransport({
 app.get('/api/health', (_req, res) => res.json({ status: 'online', sistema: 'Invista+' }));
 app.get('/api/perfis', (_req, res) => res.json({ acoes: perfisAcoesDisponiveis(), fiis: perfisFiiDisponiveis() }));
 app.use('/api/auxiliar', createAuxiliarRouter({ getAnalysis }));
+
+// One public symbol per request, sharing the scanner cache. No portfolio or
+// account identifier is needed for a market quote.
+app.post('/api/favoritos/provento', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    res.json(await getFavoritePayout(req.body?.ticker, req.body?.tipo));
+  } catch (error) {
+    const status = error.status === 400 ? 400 : [404, 410].includes(error.response?.status) ? 404 : 502;
+    res.status(status).json({ error: status === 400 ? 'Ativo inválido.' : status === 404
+      ? 'Ativo não encontrado.' : 'Não foi possível consultar os proventos agora.' });
+  }
+});
 
 for (const tipo of ['acoes', 'fiis']) {
   app.post(`/api/${tipo}`, async (req, res) => {
