@@ -118,6 +118,7 @@
     <link rel="stylesheet" href="./public/enhancements.css">
     <link rel="stylesheet" href="./public/compare.css">
     <link rel="stylesheet" href="./public/tooltips.css">
+    <link rel="stylesheet" href="./public/favorites.css">
 </head>
 <body>
 
@@ -169,6 +170,7 @@
         import { rememberAsset, mountAssistant, renderAssistantTab } from './public/auxiliar.js';
         import { normalizeTicker } from './public/tickers.js';
         import { renderCompareTab } from './public/compare.js';
+        import { mountFavorites } from './public/favorites.js';
         import { initTooltips, hideTooltips } from './public/tooltips.js';
         initTooltips();
         const API_BASE = location.hostname.endsWith('github.io') ? 'https://invistaai-ochre.vercel.app' : location.origin;
@@ -188,6 +190,9 @@
 
         let currentUser = null;
         let userFavorites = [];
+        let favoriteTypes = {};
+        let cleanupFavorites;
+        let favoritesStatus = 'loading';
         let currentMode = 'acoes';
         let currentPerfil = 'moderado';
         let searchController = null;
@@ -269,8 +274,12 @@
             ({ signOut } = authentication);
             authentication.onAuthStateChanged(auth, async (user) => {
             const btnAuth = document.getElementById('btn-auth');
+            userFavorites = [];
+            favoriteTypes = {};
+            favoritesStatus = 'loading';
             if (user) {
                 currentUser = user;
+                if (currentMode === 'favoritos') abrirFavoritos();
                 btnAuth.innerText = 'Sair';
                 btnAuth.onclick = async () => {
                     await signOut(auth);
@@ -281,8 +290,15 @@
                 const docRef = doc(db, "users", currentUser.uid);
                 try {
                     const docSnap = await getDoc(docRef);
-                    if (docSnap.exists() && Array.isArray(docSnap.data().favoritos)) userFavorites = docSnap.data().favoritos.filter(t => typeof t === 'string' && validTicker(t));
-                } catch { console.warn('Não foi possível carregar os favoritos.'); }
+                    if (currentUser !== user) return;
+                    if (docSnap.exists() && Array.isArray(docSnap.data().favoritos)) {
+                        userFavorites = [...new Set(docSnap.data().favoritos.filter(t => typeof t === 'string' && validTicker(t)))];
+                    }
+                    favoritesStatus = 'ready';
+                } catch {
+                    if (currentUser !== user) return;
+                    favoritesStatus = 'error';
+                }
             } else {
                 currentUser = null;
                 userFavorites = [];
@@ -300,6 +316,8 @@
             hideTooltips();
             cleanupCompare?.();
             cleanupCompare = null;
+            cleanupFavorites?.();
+            cleanupFavorites = null;
             searchController?.abort();
             searchVersion += 1;
             currentMode = mode;
@@ -314,7 +332,7 @@
 
             const searchBox = document.getElementById('searchBox');
             const perfilRow = document.getElementById('perfilRow');
-            document.getElementById('pageIntro').hidden = ['auxiliar', 'comparar'].includes(mode);
+            document.getElementById('pageIntro').hidden = ['auxiliar', 'comparar', 'favoritos'].includes(mode);
             document.getElementById('searchFootnote').hidden = ['auxiliar', 'favoritos', 'comparar'].includes(mode);
 
             if (mode === 'comparar') {
@@ -370,7 +388,8 @@
                 await setDoc(docRef, { favoritos: arrayRemove(ticker) }, { merge: true });
             } else {
                 btn.classList.add('active');
-                userFavorites.push(ticker);
+                if (!userFavorites.includes(ticker)) userFavorites.push(ticker);
+                favoriteTypes[ticker] = currentMode;
                 await setDoc(docRef, { favoritos: arrayUnion(ticker) }, { merge: true });
             }
 
@@ -382,6 +401,8 @@
 
         function abrirFavoritos() {
             const container = document.getElementById('resultContainer');
+            cleanupFavorites?.();
+            cleanupFavorites = null;
             
             if (!currentUser) {
                 container.innerHTML = `
@@ -392,49 +413,43 @@
                 return;
             }
 
+            if (favoritesStatus !== 'ready') {
+                container.innerHTML = favoritesStatus === 'error'
+                    ? '<div class="message" role="alert">Não foi possível carregar seus favoritos. Recarregue a página para tentar de novo.</div>'
+                    : '<div class="message loading-message" role="status">Carregando seus favoritos…</div>';
+                return;
+            }
             if (userFavorites.length === 0) {
                 container.innerHTML = `<div class="message">Você ainda não tem nenhum ativo salvo. Pesquise um ticker e clique na estrela!</div>`;
                 return;
             }
 
-            let gridHTML = '<div class="results-grid">';
-            userFavorites.forEach(ticker => {
-                gridHTML += `
-                    <div style="position:relative; display:flex; align-items:center;">
-                        <button class="fav-item-btn" style="flex:1; padding-right: 40px; text-align:center;" onclick="pesquisarFavorito('${ticker}')">${ticker}</button>
-                        <button onclick="removerFavoritoDireto('${ticker}')" title="Remover" style="position:absolute; right:10px; background:none; border:none; color:var(--bad); font-size:1.5rem; cursor:pointer; font-weight:bold; transition: transform 0.2s;">&times;</button>
-                    </div>`;
+            cleanupFavorites = mountFavorites(container, {
+                tickers: userFavorites, types: favoriteTypes, apiBase: API_BASE,
+                onOpen: window.pesquisarFavorito, onRemove: window.removerFavoritoDireto,
             });
-            gridHTML += '</div>';
-
-            container.innerHTML = `
-                <div class="section-title" style="margin-top:0;">Meus Ativos Salvos</div>
-                ${gridHTML}
-            `;
         }
 
         // Nova função para o botão 'X'
         window.removerFavoritoDireto = async (ticker) => {
-            if (!currentUser) return;
-            
-            // 1. Remove da lista local da interface
-            userFavorites = userFavorites.filter(t => t !== ticker);
-            
-            // 2. Remove do banco de dados do usuário logado
-            const docRef = doc(db, "users", currentUser.uid);
+            const owner = currentUser;
+            if (!owner || !userFavorites.includes(ticker)) return;
+            const docRef = doc(db, "users", owner.uid);
             await setDoc(docRef, { favoritos: arrayRemove(ticker) }, { merge: true });
+            if (currentUser !== owner) return;
+            userFavorites = userFavorites.filter(t => t !== ticker);
+            delete favoriteTypes[ticker];
 
             // 3. A FECHADURA DE IOT: Se for o dono do hardware, remove do banco do ESP32 também
             if (currentUser.email === "vitorfaccini93@gmail.com") {
                 sincronizarComNuvem(userFavorites);
             }
             
-            // 4. Recarrega a tela de favoritos para o botão sumir
-            abrirFavoritos();
+            if (currentMode === 'favoritos' && !userFavorites.length) abrirFavoritos();
         };
 
-        window.pesquisarFavorito = (ticker) => {
-            const modoSugerido = ticker.endsWith('11') ? 'fiis' : 'acoes';
+        window.pesquisarFavorito = (ticker, tipo) => {
+            const modoSugerido = tipo || favoriteTypes[ticker] || (ticker.endsWith('11') ? 'fiis' : 'acoes');
             window.setMode(modoSugerido);
             document.getElementById('tickerInput').value = ticker;
             window.buscar();

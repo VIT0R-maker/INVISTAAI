@@ -57,6 +57,14 @@ Graham recebe crescimento/Selic em pontos percentuais. Gordon converte percentua
 
 Referências: [CFA Institute — valuation por dividendos](https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/discounted-dividend-valuation), [Damodaran — Gordon/DDM](https://pages.stern.nyu.edu/adamodar/New_Home_Page/lectures/ddm.html), [Banco Central — série SGS 432](https://dadosabertos.bcb.gov.br/dataset/432-taxa-de-juros---meta-selic-definida-pelo-copom), [Gemini REST](https://ai.google.dev/api/generate-content).
 
+## Favoritos por provento
+
+Favoritos apresenta a lista salva no Firebase por ordem decrescente de provento por unidade dividido pela cotação consultada, em percentual. O primeiro filtro inclui toda a lista e os demais separam Ações e FIIs. Empates no maior percentual ficam em verde. Falhas e pagamentos ausentes permanecem fora do cálculo e aparecem ao final.
+
+Por padrão, a tela soma os dividendos, rendimentos e JCP da última data de pagamento de cada ativo, em valores brutos. Para comparar um período comum, escolha o mês atual ou o anterior. A tela passa a somar os pagamentos de cada ativo naquele mês, mantendo a cotação consultada como denominador. Pagamentos futuros, amortizações e bonificações ficam de fora. A data de pagamento segue o horário de São Paulo. Os períodos podem ter frequências diferentes, especialmente em ações.
+
+O navegador consulta até três tickers em paralelo via `POST /api/favoritos/provento` com `{ ticker, tipo? }`. A rota lê o histórico do mesmo HTML usado pelo scanner e compartilha o cache, sem enviar a carteira ou dados da conta para modelos de IA. Para favoritos antigos sem tipo, códigos terminados em 11 são consultados também como ações se a fonte recusar o código como FII com 404 ou 410. O teste `node test/favorites.smoke.mjs` simula a conta, os proventos e as escritas sem acessar o Firebase real.
+
 ## Dados e desempenho
 
 Investidor10 é a fonte do scraper. Cache de 5 minutos por tipo/ticker, conexões reaproveitadas e uma única requisição para buscas simultâneas do mesmo ativo. Trocar o perfil recalcula os sinais sobre os mesmos dados. Cache limitado a 200 ativos por instância. No máximo duas tentativas de 6,5 segundos; bloqueios/404 não são repetidos. Páginas sem indicadores válidos não entram no cache.
